@@ -1,0 +1,6 @@
+build/
+vcpkg_installed/
+logs/
+*.log
+.cache/
+compile_commands.json
