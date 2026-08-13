@@ -38,87 +38,27 @@ bool StdioJsonRpcServer::readMessage(std::string& out_body) {
     out_body.clear();
 
     std::string line;
-    size_t content_length = 0;
-    bool found_content_length = false;
-
-    while(std::getline(in_, line)) {
-        if(!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
-
-        if(line.empty()) {
-            break;
-        }
-
-        auto colon = line.find(':');
-        if(colon == std::string::npos) {
-            continue;
-        }
-
-        std::string key = line.substr(0, colon);
-        std::string val = line.substr(colon + 1);
-
-        size_t pos = val.find_first_not_of(' ');
-        if(pos != std::string::npos) {
-            MCP_LOG_DEBUG("val : {}", val);
-            val = val.substr(pos);
-        }
-
-        std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c){ return std::tolower(c); });
-
-        if(key == "content-length") {
-            try {
-                content_length = static_cast<size_t>(std::stoul(val));
-                found_content_length = true;
-            } catch(...) {
-                MCP_LOG_ERROR("Invalid content_length: {}", val);
-                return false;
-            }
-        }
-    }
-    MCP_LOG_INFO("Fount content-length: {}", found_content_length);
-    MCP_LOG_INFO("Content-length: {}", content_length);
-
-    if(!found_content_length) {
+    
+    if(!std::getline(in_, line)) {
         return false;
     }
 
-    if(content_length == 0) {
-        return true;
+    if(!line.empty() && line.back() == '\r') {
+        line.pop_back();
     }
 
-    out_body.resize(content_length);
-    size_t already_read = 0;
-
-    while(already_read < content_length) {
-        const std::streamsize to_read = static_cast<std::streamsize>(content_length - already_read);
-        in_.read(&out_body[already_read], to_read);
-
-        const std::streamsize just_read = in_.gcount();
-        if(just_read <= 0) {
-            break;
-        }
-
-        already_read += static_cast<size_t>(just_read);
-
-        if(!in_.good() && !in_.eof()) {
-            break;
-        }
-    }
-
-    if(already_read != content_length) {
-        MCP_LOG_ERROR("Incomplete message: expected {} bytes, got {}", content_length, already_read);
+    if(line.empty()) {
         return false;
     }
 
+    out_body = std::move(line);
     return true;
 
 }
 
 void StdioJsonRpcServer::writeMessage(const json& msg) {
     std::string payload = msg.dump();
-    out_ << "Content-Length: " << payload.size() << "\r\n\r\n";
-    out_ << payload;
+    out_ << payload << "\n";
     out_.flush();
 }
 

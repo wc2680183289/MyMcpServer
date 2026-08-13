@@ -48,8 +48,12 @@ HttpJsonRpcServer::HttpJsonRpcServer(JsonRpcDispatcher dispatcher, const std::st
 
         try {
             std::string response = HandleRequest(req.body);
-            res.set_content(response, "application/json");
-            res.status = 200;
+            if(response.empty()) {
+                res.status = 204;
+            } else {
+                res.set_content(response, "application/json");
+                res.status = 200;
+            }
         } catch (const std::exception& e) {
             MCP_LOG_ERROR("Error handling request : {}", e.what());
             json error_response = {
@@ -160,12 +164,38 @@ void HttpJsonRpcServer::Stop() {
 }
 
 std::string HttpJsonRpcServer::HandleRequestArray(const json& request_json) {
+
+    if(request_json.empty()) {
+        json error_resp = {
+            {"jsonrpc", "2.0"},
+            {"error", {
+                {"code", jsonrpc_errc::InvalidRequest},
+                {"message", "Invalid Request: empty batch"}
+            }},
+            {"id", nullptr}
+        };
+        return error_resp.dump();
+    }
     json batch_response = json::array();
 
     for(const auto& single_req_json : request_json) {
+        if (!single_req_json.contains("jsonrpc") ||
+        !single_req_json["jsonrpc"].is_string() ||
+        single_req_json["jsonrpc"].get<std::string>() != "2.0") {
+            json error_resp = {
+                {"jsonrpc", "2.0"},
+                {"error", {
+                    {"code", jsonrpc_errc::InvalidRequest},
+                    {"message", "Invalid Request: jsonrpc must be \"2.0\""}
+                }},
+                {"id", single_req_json.contains("id") ? single_req_json["id"] : nullptr}
+            };
+            batch_response.push_back(error_resp);
+            continue;
+        }
         try {
             JsonRpcRequest req;
-            req.jsonrpc = single_req_json.value("jsonrpc", "2.0");
+            req.jsonrpc = "2.0";
             req.method = single_req_json.at("method").get<std::string>();
 
             if(single_req_json.contains("id")) {
@@ -231,14 +261,33 @@ std::string HttpJsonRpcServer::HandleRequestArray(const json& request_json) {
             batch_response.push_back(error_resp);
         }
     }
+    if(batch_response.empty()) {
+        MCP_LOG_DEBUG("Batch only have notifications, no response");
+        return "";
+    }
     std::string response = batch_response.dump();
     MCP_LOG_DEBUG("Batch response: {}", response);
     return response;
 }
 
 std::string HttpJsonRpcServer::HandleSingleRequest(const json& request_json) {
+
+    if (!request_json.contains("jsonrpc") ||
+        !request_json["jsonrpc"].is_string() ||
+        request_json["jsonrpc"].get<std::string>() != "2.0") {
+        json error_resp = {
+            {"jsonrpc", "2.0"},
+            {"error", {
+                {"code", jsonrpc_errc::InvalidRequest},
+                {"message", "Invalid Request: jsonrpc must be \"2.0\""}
+            }},
+            {"id", request_json.contains("id") ? request_json["id"] : nullptr}
+        };
+        return error_resp.dump();
+    }
+
     JsonRpcRequest request;
-    request.jsonrpc = request_json.value("jsonrpc", "2.0");
+    request.jsonrpc = "2.0";
     request.method = request_json.at("method").get<std::string>();
 
     if(request_json.contains("id")) {
