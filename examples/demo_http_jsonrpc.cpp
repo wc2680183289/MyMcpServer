@@ -1,6 +1,6 @@
-#include "json_rpc/jsonrpc.h"
-#include "json_rpc/http_jsonrpc.h"
-#include "logger/logger.h"
+#include "jsonrpc.h"
+#include "http_jsonrpc.h"
+#include "logger.h"
 #include <iostream>
 
 int main() {

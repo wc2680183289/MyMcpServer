@@ -1,7 +1,7 @@
 #include "http_jsonrpc.h"
 #include "jsonrpc_serialization.h"
-#include "logger/logger.h"
-#include "config/config.h"
+#include "logger.h"
+#include "config.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -26,6 +26,38 @@ public :
         });
     }
 };
+
+json SafeId(const json& req) {
+    if (!req.contains("id")) return nullptr;
+    const auto& id = req["id"];
+    if (id.is_string() || id.is_number() || id.is_null()) return id;
+    return nullptr;
+}
+
+// 返回空字符串表示通过；非空是错误 message
+std::string ValidateRequestFields(const json& req) {
+    if (!req.contains("jsonrpc") ||
+        !req["jsonrpc"].is_string() ||
+        req["jsonrpc"].get<std::string>() != "2.0") {
+        return "Invalid Request: jsonrpc must be \"2.0\"";
+    }
+    if (!req.contains("method") || !req["method"].is_string()) {
+        return "Invalid Request: method must be a string";
+    }
+    if (req.contains("params")) {
+        const auto& p = req["params"];
+        if (!p.is_object() && !p.is_array()) {
+            return "Invalid Request: params must be object or array";
+        }
+    }
+    if (req.contains("id")) {
+        const auto& id = req["id"];
+        if (!id.is_string() && !id.is_number() && !id.is_null()) {
+            return "Invalid Request: id must be string, number, or null";
+        }
+    }
+    return {};
+}
 
 HttpJsonRpcServer::HttpJsonRpcServer(JsonRpcDispatcher dispatcher)
     : HttpJsonRpcServer(std::move(dispatcher), "0.0.0.0", MCP_CONFIG.GetServerPort())
@@ -179,16 +211,15 @@ std::string HttpJsonRpcServer::HandleRequestArray(const json& request_json) {
     json batch_response = json::array();
 
     for(const auto& single_req_json : request_json) {
-        if (!single_req_json.contains("jsonrpc") ||
-        !single_req_json["jsonrpc"].is_string() ||
-        single_req_json["jsonrpc"].get<std::string>() != "2.0") {
+        auto err = ValidateRequestFields(single_req_json);
+        if (!err.empty()) {
             json error_resp = {
                 {"jsonrpc", "2.0"},
                 {"error", {
                     {"code", jsonrpc_errc::InvalidRequest},
-                    {"message", "Invalid Request: jsonrpc must be \"2.0\""}
+                    {"message", err}
                 }},
-                {"id", single_req_json.contains("id") ? single_req_json["id"] : nullptr}
+                {"id", SafeId(single_req_json)}
             };
             batch_response.push_back(error_resp);
             continue;
@@ -272,16 +303,15 @@ std::string HttpJsonRpcServer::HandleRequestArray(const json& request_json) {
 
 std::string HttpJsonRpcServer::HandleSingleRequest(const json& request_json) {
 
-    if (!request_json.contains("jsonrpc") ||
-        !request_json["jsonrpc"].is_string() ||
-        request_json["jsonrpc"].get<std::string>() != "2.0") {
+    auto err = ValidateRequestFields(request_json);
+    if (!err.empty()) {
         json error_resp = {
             {"jsonrpc", "2.0"},
             {"error", {
                 {"code", jsonrpc_errc::InvalidRequest},
-                {"message", "Invalid Request: jsonrpc must be \"2.0\""}
+                {"message", err}
             }},
-            {"id", request_json.contains("id") ? request_json["id"] : nullptr}
+            {"id", SafeId(request_json)}
         };
         return error_resp.dump();
     }
@@ -357,17 +387,6 @@ std::string HttpJsonRpcServer::HandleRequest(const std::string& request_body) {
             return HandleRequestArray(request_json);
         }
         return HandleSingleRequest(request_json);
-    } catch (const std::exception& e) {
-        MCP_LOG_ERROR("Error handling request: {}", e.what());
-        json error_response = {
-            {"jsonrpc", "2.0"},
-            {"error", {
-                {"code", jsonrpc_errc::InternalError},
-                {"message", std::string{"Internal error: "} + e.what()}
-            }},
-            {"id", nullptr}
-        };
-        return error_response.dump();
     } catch (const json::parse_error& e) {
         MCP_LOG_ERROR("JSON parse error : {}", e.what());
         json error_response = {
@@ -375,6 +394,17 @@ std::string HttpJsonRpcServer::HandleRequest(const std::string& request_body) {
             {"error", {
                 {"code", jsonrpc_errc::ParseError},
                 {"message", std::string("Parse error: ") + e.what()}
+            }},
+            {"id", nullptr}
+        };
+        return error_response.dump();
+    } catch (const std::exception& e) {
+        MCP_LOG_ERROR("Error handling request: {}", e.what());
+        json error_response = {
+            {"jsonrpc", "2.0"},
+            {"error", {
+                {"code", jsonrpc_errc::InternalError},
+                {"message", std::string{"Internal error: "} + e.what()}
             }},
             {"id", nullptr}
         };

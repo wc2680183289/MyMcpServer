@@ -1,5 +1,5 @@
 #include "jsonrpc.h"
-#include "logger/logger.h"
+#include "logger.h"
 #include "jsonrpc_serialization.h"
 
 #include <iostream>
